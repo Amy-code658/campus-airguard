@@ -1,0 +1,126 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function hasRole(role) {
+      return isSignedIn()
+        && 'role' in request.auth.token
+        && request.auth.token.role == role;
+    }
+
+    function isValidShortText(value, minLen, maxLen) {
+      return value is string && value.size() >= minLen && value.size() <= maxLen;
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 5
+        && email.size() <= 254
+        && email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidUserDocument(data) {
+      let schemaFields = [
+        'fullName', 'email', 'department', 'hostel', 'subscribedZones',
+        'xp', 'level', 'co2SavedKg', 'currentStreak', 'badges', 'role', 'createdAt'
+      ];
+      return data.keys().hasAll(schemaFields)
+        && data.keys().hasOnly(schemaFields)
+        && isValidShortText(data.fullName, 1, 100)
+        && isValidEmail(data.email)
+        && isValidShortText(data.department, 1, 100)
+        && isValidShortText(data.hostel, 1, 100)
+        && data.subscribedZones is list && data.subscribedZones.size() <= 20
+        && data.xp is int && data.xp >= 0
+        && data.level is int && data.level >= 1
+        && data.co2SavedKg is number && data.co2SavedKg >= 0
+        && data.currentStreak is int && data.currentStreak >= 0
+        && data.badges is list && data.badges.size() <= 100
+        && data.role is string && data.role in ['student', 'vendor', 'admin']
+        && data.createdAt is timestamp;
+    }
+
+    function hasSafeUserDefaults(data) {
+      return data.xp == 0
+        && data.level == 1
+        && data.co2SavedKg == 0
+        && data.currentStreak == 0
+        && data.badges is list && data.badges.size() == 0
+        && data.role == 'student';
+    }
+
+    // Zones & time-series readings: signed-in read, server-only write
+    match /zones/{zoneId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+
+      match /readings/{readingId} {
+        allow read: if isSignedIn();
+        allow write: if false;
+      }
+    }
+
+    // Sensor credentials (apiKeyHash): strictly server-only
+    match /devices/{deviceId} {
+      allow read, write: if false;
+    }
+
+    // Student profiles: strict owner/admin read, safe defaults on create,
+    // and only profile info editable (never xp, level, role, or badges)
+    match /users/{uid} {
+      allow read: if isOwner(uid) || hasRole('admin');
+
+      allow create: if isOwner(uid)
+        && isValidUserDocument(request.resource.data)
+        && hasSafeUserDefaults(request.resource.data);
+
+      allow update: if isOwner(uid)
+        && isValidUserDocument(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['fullName', 'department', 'hostel', 'subscribedZones']);
+
+      allow delete: if false;
+
+      match /challengeProgress/{challengeId} {
+        allow read: if isOwner(uid);
+        allow write: if false;
+      }
+    }
+
+    match /challenges/{challengeId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /xpLedger/{txId} {
+      allow read: if isSignedIn() && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /rewards/{rewardId} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
+
+    match /redemptions/{redemptionId} {
+      allow read: if isSignedIn()
+        && (resource.data.uid == request.auth.uid
+            || hasRole('vendor')
+            || hasRole('admin'));
+      allow write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
