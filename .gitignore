@@ -1,0 +1,44 @@
+#never commit
+.env
+.env.*
+*.pem
+*.key
+**/serviceAccountKey.json
+**/*firebase-adminsdk*.json
+
+#os & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+#flutter/dart/mobile
+mobile/.dart_tool/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/.packages
+mobile/build/
+mobile/**/GeneratedPluginRegistrant.*
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/key.properties
+mobile/android/**/*.jks
+mobile/android/**/*.keystore
+mobile/ios/Pods/
+mobile/ios/.symlinks/
+mobile/ios/Flutter/ephemeral/
+
+#node/firebase backend
+backend/**/node_modules/
+backend/**/lib/
+backend/.firebase/
+backend/*.log
+firebase-debug.log*
+firestore-debug.log*
+
+#python simulator
+simulator/__pycache__/
+simulator/.venv/
+simulator/venv/
+simulator/*.pyc
