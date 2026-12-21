@@ -1,0 +1,33 @@
+#This workflow checks for the presence of required directories and ensures that no sensitive files are tracked in the repository.
+name: Repo Hygiene & CI
+
+on:
+  pull_request:
+    branches: [main, dev]
+  push:
+    branches: [main, dev]
+
+jobs:
+  structure-and-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify required directories exist
+        run: |
+          for dir in mobile backend simulator admin docs; do
+            if [ ! -d "$dir" ]; then
+              echo "Missing directory: $dir"
+              exit 1
+            fi
+          done
+          echo "All project directories present."
+
+      - name: Check no .env or secret key files are tracked
+        run: |
+          if git ls-files | grep -E '(\.env$|serviceAccountKey\.json|firebase-adminsdk)'; then
+            echo "ERROR: Secret file is tracked by git!"
+            exit 1
+          fi
+          echo "Secret hygiene check passed."

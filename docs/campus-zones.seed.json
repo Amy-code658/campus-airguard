@@ -1,0 +1,47 @@
+[
+  {
+    "zoneId": "main_gate",
+    "deviceId": "sim-main-gate-01",
+    "name": "Main Gate",
+    "category": "outdoor",
+    "lat": 12.9718,
+    "lng": 77.5946,
+    "alertThresholdAqi": 150
+  },
+  {
+    "zoneId": "central_library",
+    "deviceId": "sim-library-01",
+    "name": "Central Library",
+    "category": "indoor",
+    "lat": 12.9724,
+    "lng": 77.5952,
+    "alertThresholdAqi": 100
+  },
+  {
+    "zoneId": "lecture_hall_b",
+    "deviceId": "sim-lecture-b-01",
+    "name": "Lecture Hall B",
+    "category": "indoor",
+    "lat": 12.9729,
+    "lng": 77.5941,
+    "alertThresholdAqi": 100
+  },
+  {
+    "zoneId": "hostel_block_1",
+    "deviceId": "sim-hostel-01",
+    "name": "Hostel Block 1",
+    "category": "outdoor",
+    "lat": 12.9712,
+    "lng": 77.5959,
+    "alertThresholdAqi": 150
+  },
+  {
+    "zoneId": "sports_ground",
+    "deviceId": "sim-sports-01",
+    "name": "Sports Ground",
+    "category": "outdoor",
+    "lat": 12.9734,
+    "lng": 77.5955,
+    "alertThresholdAqi": 150
+  }
+]
