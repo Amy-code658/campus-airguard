@@ -1,5 +1,5 @@
 {
-    "projects":{
-        "default":"demo-campus-airguard"
-    }
+  "projects": {
+    "default": "campus-airguard-dev"
+  }
 }
