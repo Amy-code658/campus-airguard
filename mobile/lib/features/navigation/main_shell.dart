@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import '../challenges/presentation/challenges_screen.dart';
 import '../home/presentation/home_screen.dart';
 import '../map/presentation/campus_map_screen.dart';
 import '../profile/presentation/profile_screen.dart';
+import '../rewards/presentation/rewards_hub_screen.dart';
 
 class MainShell extends StatefulWidget {
   const MainShell({super.key});
@@ -16,8 +18,8 @@ class _MainShellState extends State<MainShell> {
   static const _screens = [
     HomeScreen(),
     CampusMapScreen(),
-    _PlaceholderTab(title: 'Challenges (Step 7)', icon: Icons.flag_outlined),
-    _PlaceholderTab(title: 'Leaderboard & Rewards (Step 7)', icon: Icons.emoji_events_outlined),
+    ChallengesScreen(),
+    RewardsHubScreen(),
     ProfileScreen(),
   ];
 
@@ -38,29 +40,6 @@ class _MainShellState extends State<MainShell> {
           BottomNavigationBarItem(icon: Icon(Icons.emoji_events), label: 'Rewards'),
           BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profile'),
         ],
-      ),
-    );
-  }
-}
-
-class _PlaceholderTab extends StatelessWidget {
-  const _PlaceholderTab({required this.title, required this.icon});
-  final String title;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 64, color: Colors.green.shade300),
-            const SizedBox(height: 12),
-            Text(title, style: const TextStyle(fontSize: 18, color: Colors.grey)),
-          ],
-        ),
       ),
     );
   }
