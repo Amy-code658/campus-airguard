@@ -118,7 +118,10 @@ service cloud.firestore {
             || hasRole('admin'));
       allow write: if false;
     }
-
+    match /leaderboardEntries/{uid} {
+      allow read: if isSignedIn();
+      allow write: if false;
+    }
     match /{document=**} {
       allow read, write: if false;
     }

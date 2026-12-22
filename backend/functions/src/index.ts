@@ -1,11 +1,11 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { initializeApp } from "firebase-admin/app";
 import { FieldValue, Timestamp, getFirestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
-import { onRequest } from "firebase-functions/v2/https";
+import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
 import * as functionsV1 from "firebase-functions/v1";
 import { calculateAqi } from "./aqi";
-
+import { calculateLevel, getPeriodKey } from "./gamification";
 initializeApp();
 const db = getFirestore();
 
@@ -158,26 +158,262 @@ export const ingestTelemetry = onRequest(async (req, res) => {
   });
 });
 
-/**
- * Auth Trigger: Creates a default student profile whenever a user signs up.
- */
+/* Auth Trigger: Creates a default student profile whenever a user signs up.*/
 export const onUserCreate = functionsV1.auth.user().onCreate(async (user) => {
   const userRef = db.collection("users").doc(user.uid);
   const existing = await userRef.get();
-  if (existing.exists) return;
+  if (!existing.exists) {
+    await userRef.set({
+      fullName: user.displayName || "Campus Student",
+      email: user.email || "",
+      department: "General",
+      hostel: "Day Scholar",
+      subscribedZones: [],
+      xp: 0,
+      level: 1,
+      co2SavedKg: 0,
+      currentStreak: 0,
+      badges: [],
+      role: "student",
+      createdAt: FieldValue.serverTimestamp(),
+    });
+  }
 
-  await userRef.set({
-    fullName: user.displayName || "Campus Student",
-    email: user.email || "",
-    department: "General",
-    hostel: "Day Scholar",
-    subscribedZones: [],
-    xp: 0,
-    level: 1,
-    co2SavedKg: 0,
-    currentStreak: 0,
-    badges: [],
-    role: "student",
-    createdAt: FieldValue.serverTimestamp(),
+  await db.collection("leaderboardEntries").doc(user.uid).set(
+    {
+      fullName: user.displayName || "Campus Student",
+      department: "General",
+      hostel: "Day Scholar",
+      lifetimeXp: 0,
+      level: 1,
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+});
+
+/*update server verified challenge completion and reward*/
+
+export const claimChallenge = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Sign in to claim challenges.");
+  }
+
+  const challengeId = request.data?.challengeId;
+  if (typeof challengeId !== "string" || challengeId.trim().length === 0) {
+    throw new HttpsError("invalid-argument", "challengeId is required.");
+  }
+
+  const challengeRef = db.collection("challenges").doc(challengeId.trim());
+  const userRef = db.collection("users").doc(uid);
+  const progressRef = userRef.collection("challengeProgress").doc(challengeId.trim());
+  const leaderboardRef = db.collection("leaderboardEntries").doc(uid);
+  const ledgerRef = db.collection("xpLedger").doc();
+
+  const result = await db.runTransaction(async (tx) => {
+    const [challengeSnap, userSnap, progressSnap, lbSnap] = await Promise.all([
+      tx.get(challengeRef),
+      tx.get(userRef),
+      tx.get(progressRef),
+      tx.get(leaderboardRef),
+    ]);
+
+    if (!challengeSnap.exists || challengeSnap.data()?.active !== true) {
+      throw new HttpsError("not-found", "Challenge is unavailable.");
+    }
+    if (!userSnap.exists) {
+      throw new HttpsError("failed-precondition", "User profile not found.");
+    }
+
+    const ch = challengeSnap.data()!;
+    const userData = userSnap.data()!;
+    const frequency = typeof ch.frequency === "string" ? ch.frequency : "daily";
+    const periodKey = getPeriodKey(frequency);
+
+    if (
+      progressSnap.exists &&
+      progressSnap.data()?.completed === true &&
+      progressSnap.data()?.periodKey === periodKey
+    ) {
+      throw new HttpsError("already-exists", "Already claimed for this period!");
+    }
+
+    const xpReward = typeof ch.xpReward === "number" ? ch.xpReward : 50;
+    const co2Impact = typeof ch.co2ImpactKg === "number" ? ch.co2ImpactKg : 0;
+
+    const currentXp = typeof userData.xp === "number" ? userData.xp : 0;
+    const currentCo2 = typeof userData.co2SavedKg === "number" ? userData.co2SavedKg : 0;
+    const currentStreak = typeof userData.currentStreak === "number" ? userData.currentStreak : 0;
+    const currentLifetimeXp =
+      lbSnap.exists && typeof lbSnap.data()?.lifetimeXp === "number"
+        ? lbSnap.data()!.lifetimeXp
+        : currentXp;
+
+    const newXp = currentXp + xpReward;
+    const newLifetimeXp = currentLifetimeXp + xpReward;
+    const newLevel = calculateLevel(newLifetimeXp);
+    const newCo2 = Number((currentCo2 + co2Impact).toFixed(2));
+    const newStreak = frequency === "daily" ? currentStreak + 1 : currentStreak;
+
+    tx.update(userRef, {
+      xp: newXp,
+      level: newLevel,
+      co2SavedKg: newCo2,
+      currentStreak: newStreak,
+    });
+
+    tx.set(progressRef, {
+      completed: true,
+      progress: ch.targetValue ?? 1,
+      periodKey,
+      claimedAt: FieldValue.serverTimestamp(),
+    });
+
+    tx.set(ledgerRef, {
+      uid,
+      deltaXp: xpReward,
+      reason: ch.title ?? challengeId,
+      refId: challengeId,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    tx.set(
+      leaderboardRef,
+      {
+        fullName: userData.fullName ?? "Campus Student",
+        department: userData.department ?? "General",
+        hostel: userData.hostel ?? "Day Scholar",
+        lifetimeXp: newLifetimeXp,
+        level: newLevel,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+
+    return { xpAwarded: xpReward, newXp, newLevel, periodKey };
   });
+
+  return result;
+});
+
+/*Callable: Atomic XP deduction + QR voucher generation.*/
+export const redeemReward = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Sign in to redeem rewards.");
+  }
+
+  const rewardId = request.data?.rewardId;
+  if (typeof rewardId !== "string" || rewardId.trim().length === 0) {
+    throw new HttpsError("invalid-argument", "rewardId is required.");
+  }
+
+  const userRef = db.collection("users").doc(uid);
+  const rewardRef = db.collection("rewards").doc(rewardId.trim());
+  const redemptionRef = db.collection("redemptions").doc();
+  const ledgerRef = db.collection("xpLedger").doc();
+
+  const voucherCode = `CAG-${randomBytes(3).toString("hex").toUpperCase()}`;
+
+  const result = await db.runTransaction(async (tx) => {
+    const [userSnap, rewardSnap] = await Promise.all([
+      tx.get(userRef),
+      tx.get(rewardRef),
+    ]);
+
+    if (!userSnap.exists) {
+      throw new HttpsError("failed-precondition", "User profile not found.");
+    }
+    if (!rewardSnap.exists || rewardSnap.data()?.active !== true) {
+      throw new HttpsError("not-found", "Reward is unavailable.");
+    }
+
+    const userData = userSnap.data()!;
+    const reward = rewardSnap.data()!;
+    const xpCost = typeof reward.xpCost === "number" ? reward.xpCost : 0;
+    const stock = typeof reward.stock === "number" ? reward.stock : 0;
+    const currentXp = typeof userData.xp === "number" ? userData.xp : 0;
+
+    if (stock <= 0) {
+      throw new HttpsError("resource-exhausted", "This reward is out of stock.");
+    }
+    if (currentXp < xpCost) {
+      throw new HttpsError("failed-precondition", `Need ${xpCost} GreenXP (you have ${currentXp}).`);
+    }
+
+    const remainingXp = currentXp - xpCost;
+    tx.update(userRef, { xp: remainingXp });
+    tx.update(rewardRef, { stock: stock - 1 });
+
+    tx.set(redemptionRef, {
+      uid,
+      rewardId: rewardRef.id,
+      rewardTitle: reward.title ?? "Campus Reward",
+      vendorName: reward.vendorName ?? "Campus Partner",
+      xpCost,
+      voucherCode,
+      status: "active",
+      createdAt: FieldValue.serverTimestamp(),
+      usedAt: null,
+    });
+
+    tx.set(ledgerRef, {
+      uid,
+      deltaXp: -xpCost,
+      reason: `Redeemed: ${reward.title ?? rewardRef.id}`,
+      refId: redemptionRef.id,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+
+    return {
+      redemptionId: redemptionRef.id,
+      voucherCode,
+      remainingXp,
+    };
+  });
+
+  return result;
+});
+
+/* Callable: Marks a QR voucher as used (vendor or admin only).*/
+export const verifyVoucher = onCall(async (request) => {
+  const uid = request.auth?.uid;
+  if (!uid) {
+    throw new HttpsError("unauthenticated", "Authentication required.");
+  }
+
+  const userSnap = await db.collection("users").doc(uid).get();
+  const role = request.auth?.token?.role ?? userSnap.data()?.role;
+  if (role !== "vendor" && role !== "admin") {
+    throw new HttpsError("permission-denied", "Only vendors or admins can verify vouchers.");
+  }
+
+  const voucherCode = request.data?.voucherCode;
+  if (typeof voucherCode !== "string" || voucherCode.trim().length === 0) {
+    throw new HttpsError("invalid-argument", "voucherCode is required.");
+  }
+
+  const querySnap = await db
+    .collection("redemptions")
+    .where("voucherCode", "==", voucherCode.trim().toUpperCase())
+    .limit(1)
+    .get();
+
+  if (querySnap.empty) {
+    throw new HttpsError("not-found", "Voucher not found.");
+  }
+
+  const docSnap = querySnap.docs[0];
+  if (docSnap.data().status !== "active") {
+    throw new HttpsError("already-exists", "Voucher has already been used.");
+  }
+
+  await docSnap.ref.update({
+    status: "used",
+    usedAt: FieldValue.serverTimestamp(),
+    verifiedBy: uid,
+  });
+
+  return { ok: true, rewardTitle: docSnap.data().rewardTitle };
 });
